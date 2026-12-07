@@ -762,3 +762,27 @@ def test_nothing_but_typing_marks_a_tab_unsaved(qapp, sample_project):
     ch01.textCursor().insertText("Typed. ")  # (and typing still does)
     assert w.tabs.tabText(w.tabs.indexOf(ch01)).endswith(UNSAVED_DOT)
     dispose(w)
+
+
+def test_save_points_after_a_pause_and_on_leaving_a_document(window, monkeypatch):
+    window.open_document("ch01")
+    window.open_document("ch02")
+    window.tabs.setCurrentWidget(window.editors["ch01"])
+    before = len(window.history.log())
+    window.editors["ch01"].replace_all("Written, then a pause.")
+    assert window.idle_timer.isActive()
+    window.idle_timer.timeout.emit()
+    assert len(window.history.log()) == before + 1
+    window.editors["ch01"].replace_all("Written, then off to chapter two.")
+    window.tabs.setCurrentWidget(window.editors["ch02"])
+    assert not window.idle_timer.isActive() and len(window.history.log()) == before + 2
+    assert any(c.path == "docs/ch01.md" for c in window.history.changes(window.history.head()))
+
+    # the periodic check still syncs what those save points recorded
+    synced = []
+    window.sync_target = object()
+    monkeypatch.setattr(window, "sync_now", lambda quiet=False: synced.append(quiet))
+    window._periodic_save_point()
+    window._periodic_save_point()
+    window.sync_target = None
+    assert synced == [True]

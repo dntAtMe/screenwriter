@@ -45,12 +45,22 @@ class CommentCard(QFrame):
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(3)
 
-        def line(author: str, time: str, text: str) -> QLabel:
+        def line(author: str, time: str, text: str, edited: str, reply_id: str = "") -> QLabel:
             colour = people.colour_for(author)
+            note = ' <span style="color:gray">(edited)</span>' if edited else ""
+            links = ""
+            if author == panel.me and not comment.deleted:  # your own words: change or take back
+                links = f' <a href="edit:{reply_id}">edit</a>'
+                if reply_id:
+                    links += f' · <a href="delete:{reply_id}">delete</a>'
+                links = f'<span style="color:gray">{links}</span>'
             label = QLabel(f'<span style="color:{colour}"><b>{html.escape(author)}</b></span> '
-                           f'<span style="color:gray">{_when(time)}</span><br>{html.escape(text).replace(chr(10), "<br>")}')
+                           f'<span style="color:gray">{_when(time)}</span>{note}{links}'
+                           f'<br>{html.escape(text).replace(chr(10), "<br>")}')
             label.setWordWrap(True)
-            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                          | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+            label.linkActivated.connect(lambda link: self._link(panel, link))
             return label
 
         where = f"{html.escape(title)} · " if title else ""
@@ -59,9 +69,9 @@ class CommentCard(QFrame):
         head = QLabel(f'<span style="color:gray">{where}<i>“{quote}”</i>{missing}</span>')
         head.setWordWrap(True)
         layout.addWidget(head)
-        layout.addWidget(line(comment.author, comment.time, comment.text))
+        layout.addWidget(line(comment.author, comment.time, comment.text, comment.edited))
         for reply in comment.replies:
-            r = line(reply.author, reply.time, reply.text)
+            r = line(reply.author, reply.time, reply.text, reply.edited, reply.id)
             r.setContentsMargins(12, 0, 0, 0)
             layout.addWidget(r)
         if comment.resolved:
@@ -76,13 +86,24 @@ class CommentCard(QFrame):
         resolve.clicked.connect(lambda: panel.resolveRequested.emit(comment.id, not comment.resolved))
         delete = QPushButton("Delete")
         delete.clicked.connect(lambda: panel.deleteRequested.emit(comment.id))
-        for b in (resolve, delete):
+        history = QPushButton("History")
+        history.setToolTip("Everything that happened in this thread, step by step")
+        history.clicked.connect(lambda: panel.historyRequested.emit(comment.id))
+        for b in (resolve, delete, history):
             b.setFlat(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
         buttons.addWidget(self.reply, 1)
         buttons.addWidget(resolve)
         buttons.addWidget(delete)
+        buttons.addWidget(history)
         layout.addLayout(buttons)
+
+    def _link(self, panel: "CommentsPanel", link: str) -> None:
+        what, _, reply_id = link.partition(":")
+        if what == "edit":
+            panel.editRequested.emit(self.comment_id, reply_id)
+        elif what == "delete":
+            panel.deleteReplyRequested.emit(self.comment_id, reply_id)
 
     def _reply(self, panel: "CommentsPanel") -> None:
         text = self.reply.text().strip()
@@ -99,6 +120,9 @@ class CommentsPanel(QWidget):
     replyRequested = Signal(str, str)  # comment id, text
     resolveRequested = Signal(str, bool)
     deleteRequested = Signal(str)
+    editRequested = Signal(str, str)  # comment id, reply id ("" for the comment itself)
+    deleteReplyRequested = Signal(str, str)  # comment id, reply id
+    historyRequested = Signal(str)  # comment id
     addRequested = Signal()
 
     THIS, ALL = 0, 1
@@ -134,6 +158,7 @@ class CommentsPanel(QWidget):
         self.scope.currentIndexChanged.connect(lambda _: self.changed())
         self.show_resolved.toggled.connect(lambda _: self.changed())
         self._refresh = lambda: None
+        self.me = ""  # who is writing here: their own comments and replies can be edited
 
     def changed(self) -> None:
         self._refresh()

@@ -1,12 +1,14 @@
-"""History window: the project's save points, what changed, compare and restore."""
+"""History window: the project's save points and everything that happened to its comments,
+one timeline — what changed, compare and restore."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -26,6 +28,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import comments as notes
+from .comments import Event
 from .editors.common import word_count
 from .projecthistory import Change, ProjectHistory, SavePoint, machine_name
 from .diff import DIFF_CSS, diff_html
@@ -34,7 +38,9 @@ ROLE = Qt.ItemDataRole.UserRole
 BINDER = "project.json"
 CONFLICTS = "conflicts.json"
 PROJECT_FILES = {BINDER: "Binder (order, titles, synopses)", CONFLICTS: "Conflicts to review",
-                 "dictionary.txt": "Project dictionary (spelling)", "comments.json": "Comments"}
+                 "dictionary.txt": "Project dictionary (spelling)", "comments.json": "Comments",
+                 "comments/": "Comments"}
+COMMENT_COLOUR = QColor("#3b82a0")
 SYMBOLS = {"added": "＋", "modified": "✎", "deleted": "－"}
 
 
@@ -60,6 +66,9 @@ class HistoryDialog(QDialog):
         save_version: Callable[[str], None],  # name
         focus_path: str | None = None,
         focus_title: str = "",
+        comment_events: Callable[[], list[Event]] | None = None,  # the comment log, every event in it
+        doc_title: Callable[[str], str] = lambda node_id: node_id,  # node id → title now
+        focus_comment: str | None = None,  # start with this comment's thread
         parent=None,
     ):
         super().__init__(parent)
@@ -69,27 +78,46 @@ class HistoryDialog(QDialog):
         self.current_text, self.readable = current_text, readable
         self.restore_document_cb, self.restore_project_cb, self.save_version_cb = restore_document, restore_project, save_version
         self.focus_path = focus_path
+        self.comment_events = comment_events or (lambda: [])
+        self.doc_title = doc_title
+        self.events: list[Event] = []
 
         self.scope = QComboBox()
         self.scope.addItem("Whole project", None)
         if focus_path:
             self.scope.addItem(f"Only “{focus_title}”", focus_path)
             self.scope.setCurrentIndex(1)
+        if focus_comment:
+            self.scope.addItem("Only this comment thread", "comment:" + focus_comment)
+            self.scope.setCurrentIndex(self.scope.count() - 1)
         self.scope.currentIndexChanged.connect(self.reload)
         self.show_auto = QCheckBox("Automatic save points")
         self.show_auto.setChecked(True)
         self.show_auto.toggled.connect(self.reload)
+        self.show_comments = QCheckBox("Comments")
+        self.show_comments.setChecked(True)
+        self.show_comments.setToolTip("Every comment, reply, edit, resolve and delete, when and by whom")
+        self.show_comments.toggled.connect(self.reload)
+        self.person = QComboBox()
+        self.person.addItem("Everyone", None)
+        names = {p.person for p in history.log()} | {e.actor for e in self.comment_events() if e.actor}
+        for name in sorted(names, key=str.lower):
+            self.person.addItem(name, name)
+        self.person.currentIndexChanged.connect(self.reload)
         save_btn = QPushButton("Save Version…")
         save_btn.clicked.connect(self._save_version)
         top = QHBoxLayout()
         top.addWidget(QLabel("Show:"))
         top.addWidget(self.scope)
         top.addWidget(self.show_auto)
+        top.addWidget(self.show_comments)
+        top.addWidget(QLabel("By:"))
+        top.addWidget(self.person)
         top.addStretch()
         top.addWidget(save_btn)
 
         self.timeline = QListWidget()
-        self.timeline.currentItemChanged.connect(self._show_save_point)
+        self.timeline.currentItemChanged.connect(self._show_entry)
         self.documents = QListWidget()
         self.documents.currentItemChanged.connect(self._show_document)
         self.changed_here = QTextBrowser()
@@ -105,7 +133,8 @@ class HistoryDialog(QDialog):
         middle = QWidget()
         middle_layout = QVBoxLayout(middle)
         middle_layout.setContentsMargins(0, 0, 0, 0)
-        middle_layout.addWidget(QLabel("Changed in this save point"))
+        self.middle_label = QLabel("Changed in this save point")
+        middle_layout.addWidget(self.middle_label)
         middle_layout.addWidget(self.documents)
         splitter = QSplitter()
         splitter.addWidget(self.timeline)
@@ -135,15 +164,48 @@ class HistoryDialog(QDialog):
 
     # --- timeline -----------------------------------------------------------------------
 
+    def scope_path(self) -> str | None:
+        data = self.scope.currentData()
+        return data if data and not data.startswith("comment:") else None
+
+    def scope_comment(self) -> str | None:
+        data = self.scope.currentData()
+        return data.removeprefix("comment:") if data and data.startswith("comment:") else None
+
+    def _wanted_events(self) -> list[Event]:
+        comment = self.scope_comment()
+        if not comment and not self.show_comments.isChecked():
+            return []
+        path, person = self.scope_path(), self.person.currentData()
+        doc = Path(path).name.split(".")[0] if path else None
+        docs = {e.comment: e.data.get("doc") for e in self.events if e.type == notes.COMMENTED}
+        return [e for e in self.events
+                if (comment is None or e.comment == comment)
+                and (doc is None or docs.get(e.comment) == doc)
+                and (person is None or e.actor == person)]
+
     def reload(self) -> None:
-        path = self.scope.currentData()
-        selected = self.selected_point().id if self.selected_point() else None
+        path = self.scope_path()
+        current = self.timeline.currentItem().data(ROLE) if self.timeline.currentItem() else None
+        selected = getattr(current, "id", None)
         self.timeline.clear()
+        self.events = notes.ordered(self.comment_events())
         here = machine_name()
         bold = QFont(self.timeline.font())
         bold.setBold(True)
-        for point in self.history.log(path):
-            if point.auto and not self.show_auto.isChecked():
+        person = self.person.currentData()
+        points = [] if self.scope_comment() else [
+            p for p in self.history.log(path)
+            if (self.show_auto.isChecked() or not p.auto) and (person is None or p.person == person)]
+        entries = sorted([(p.time, p) for p in points] + [(e.moment, e) for e in self._wanted_events()],
+                         key=lambda entry: entry[0], reverse=True)
+        quotes = self._quotes()
+        for _, point in entries:
+            if isinstance(point, Event):
+                item = self._event_item(point, quotes)
+                self.timeline.addItem(item)
+                if point.id == selected:
+                    self.timeline.setCurrentItem(item)
                 continue
             label = f"{when_label(point.time)} — {point.title}"
             if point.person != point.machine:  # a named writer
@@ -164,20 +226,68 @@ class HistoryDialog(QDialog):
             self.timeline.setCurrentRow(0)
         if not self.timeline.count():
             self.documents.clear()
-            self.changes.setHtml('<p class="same">No save points yet. They\'re made automatically while you write, or with “Save Version…”.</p>')
+            self.changes.setHtml('<p class="same">Nothing here yet. Save points are made automatically while you write, '
+                                 'or with “Save Version…”; every comment and reply is listed as it happens.</p>')
             self.preview.clear()
         self._update_buttons()
 
+    def _quotes(self) -> dict[str, str]:
+        return {e.comment: e.data.get("quote", "") for e in self.events if e.type == notes.COMMENTED}
+
+    def _event_item(self, e: Event, quotes: dict[str, str]) -> QListWidgetItem:
+        item = QListWidgetItem(f"{when_label(e.moment.astimezone())} — 💬 {notes.describe(e, quotes.get(e.comment, ''))}")
+        item.setData(ROLE, e)
+        item.setForeground(COMMENT_COLOUR)
+        said = e.data.get("text", "")
+        item.setToolTip(f"{e.moment.astimezone():%A %d %B %Y, %H:%M:%S}\n{e.actor}" + (f"\n\n{said}" if said else ""))
+        return item
+
     def selected_point(self) -> SavePoint | None:
         item = self.timeline.currentItem()
-        return item.data(ROLE) if item else None
+        data = item.data(ROLE) if item else None
+        return data if isinstance(data, SavePoint) else None
+
+    def selected_event(self) -> Event | None:
+        item = self.timeline.currentItem()
+        data = item.data(ROLE) if item else None
+        return data if isinstance(data, Event) else None
 
     def selected_path(self) -> str | None:
         item = self.documents.currentItem()
-        return item.data(ROLE).path if item else None
+        data = item.data(ROLE) if item else None
+        return data.path if data is not None else None
+
+    def _show_entry(self) -> None:
+        if self.selected_event() is not None:
+            self._show_event()
+        else:
+            self._show_save_point()
+
+    def _threads_at(self, events: list[Event], comment: str) -> str:
+        return notes.thread_text(next((c for c in notes.replay(events, deleted=True) if c.id == comment), None))
+
+    def _show_event(self) -> None:
+        """A comment event: what it changed in its thread, the thread then, and since."""
+        e = self.selected_event()
+        self.middle_label.setText("Comment on")
+        self.documents.clear()
+        doc = next((x.data.get("doc", "") for x in self.events if x.comment == e.comment and x.type == notes.COMMENTED), "")
+        item = QListWidgetItem(f"💬 {self.doc_title(doc)}" if doc else "💬 (its start never arrived)")
+        item.setData(ROLE, None)
+        self.documents.addItem(item)
+        at = next(i for i, x in enumerate(self.events) if x.id == e.id)
+        before = self._threads_at(self.events[:at], e.comment)
+        then = self._threads_at(self.events[:at + 1], e.comment)
+        now = self._threads_at(self.events, e.comment)
+        self.changed_here.setHtml(diff_html(before, then))
+        self.changes.setHtml(diff_html(then, now))
+        self.preview.setPlainText(then)
+        self.summary.setText(f"{e.actor or 'Someone'} · {e.moment.astimezone():%A %d %B %Y, %H:%M:%S}")
+        self._update_buttons()
 
     def _show_save_point(self) -> None:
         point = self.selected_point()
+        self.middle_label.setText("Changed in this save point")
         self.documents.clear()
         if point is None:
             return
@@ -186,7 +296,9 @@ class HistoryDialog(QDialog):
         changes = self.history.changes(point.id)
         if not point.parents:  # the first save point: list everything it holds
             changes = [Change(p, "added") for p in self.history.files_at(point.id)]
-        focus = self.scope.currentData()
+        if any(c.path.startswith("comments/") for c in changes):  # the comment log: one entry
+            changes = [c for c in changes if not c.path.startswith("comments/")] + [Change("comments/", "modified")]
+        focus = self.scope_path()
         for change in sorted(changes, key=lambda c: (c.path in PROJECT_FILES, titles.get(c.path, parent_titles.get(c.path, ("", "")))[0].lower())):
             if change.path in PROJECT_FILES:
                 label = PROJECT_FILES[change.path]
@@ -202,8 +314,39 @@ class HistoryDialog(QDialog):
             self.documents.setCurrentRow(0)
         self._update_buttons()
 
+    def _comment_files(self, commit_id: str | None) -> dict[str, bytes]:
+        if commit_id is None:
+            return {}
+        return {p: d for p, d in self.history.files_at(commit_id).items() if p.startswith("comments/")}
+
+    def _comments_then(self, commit_id: str | None) -> str:
+        files = self._comment_files(commit_id)
+        threads = notes.replay(notes.events_in(files), notes.parse_anchors(files.get(notes.ANCHORS_FILE)))
+        return "\n".join(f"{self.doc_title(c.doc)}\n{notes.thread_text(c)}" for c in threads)
+
+    def _show_comment_changes(self, point: SavePoint) -> None:
+        """The comment log in a save point: what was said and done since the one before."""
+        parent = point.parents[0] if point.parents else None
+        earlier = {e.id for e in notes.events_in(self._comment_files(parent))}
+        events = notes.events_in(self._comment_files(point.id))
+        quotes = {e.comment: e.data.get("quote", "") for e in events if e.type == notes.COMMENTED}
+        new = [e for e in events if e.id not in earlier]
+        lines = [f"<p>{when_label(e.moment.astimezone())} — {notes.describe(e, quotes.get(e.comment, ''))}</p>"
+                 for e in new]
+        self.changed_here.setHtml("".join(lines) or '<p class="same">Comments moved with their words.</p>')
+        then = self._comments_then(point.id)
+        now = "\n".join(f"{self.doc_title(c.doc)}\n{notes.thread_text(c)}"
+                        for c in notes.replay(self.events))
+        self.changes.setHtml(diff_html(then, now))
+        self.preview.setPlainText(then)
+        self.summary.setText(f"{len(new)} comment event{'s' if len(new) != 1 else ''} in this save point")
+        self._update_buttons()
+
     def _show_document(self) -> None:
         point, path = self.selected_point(), self.selected_path()
+        if point is not None and path == "comments/":
+            self._show_comment_changes(point)
+            return
         if point is None or path is None:
             self.changed_here.clear()
             self.changes.clear()

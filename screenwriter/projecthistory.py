@@ -25,7 +25,8 @@ HISTORY_DIR = ".history"
 BRANCH = b"refs/heads/main"
 AUTO_MESSAGE = "Automatic save point"
 TRACKED_FILES = ("project.json", "conflicts.json", "dictionary.txt", "comments.json")
-TRACKED_DIRS = ("docs",)
+TRACKED_DIRS = ("docs", "comments")
+KEPT_ON_RESTORE = "comments/events/"  # the comment log only grows: going back keeps its story
 FILE_MODE, DIR_MODE = 0o100644, 0o040000
 
 
@@ -245,7 +246,8 @@ class ProjectHistory:
 
     def restore_files(self, commit_id: bytes | str, paths: list[str] | None = None) -> list[str]:
         """Write files from a save point into the project folder. With no paths, the
-        whole project is put back as it was (tracked files not in it are removed)."""
+        whole project is put back as it was (tracked files not in it are removed, except
+        comment events: what was said stays said, even when the text goes back)."""
         files = self.files_at(commit_id)
         wanted = files if paths is None else {p: files[p] for p in paths if p in files}
         for path, data in wanted.items():
@@ -256,7 +258,8 @@ class ProjectHistory:
             tmp.replace(target)
         if paths is None:
             for path in set(read_tracked_files(self.project_path)) - set(files):
-                (self.project_path / path).unlink(missing_ok=True)
+                if not path.startswith(KEPT_ON_RESTORE):
+                    (self.project_path / path).unlink(missing_ok=True)
         return list(wanted)
 
     def pack(self) -> None:

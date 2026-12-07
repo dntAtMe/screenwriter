@@ -36,7 +36,7 @@ from dulwich.client import LocalGitClient
 from dulwich.graph import find_merge_base
 from dulwich.repo import Repo
 
-from .comments import COMMENTS_FILE, merge as merge_comments, parse as parse_comments
+from .comments import ANCHORS_FILE, COMMENTS_FILE, merge as merge_comments, merge_anchors, parse as parse_comments
 from .merge import CONFLICTS_FILE, ConflictRecord, dump_conflicts, merge_board, merge_conflict_lists, merge_text
 from .projecthistory import BRANCH, HISTORY_DIR, ProjectHistory
 
@@ -185,7 +185,11 @@ def merge_files(base: dict[str, bytes], ours: dict[str, bytes], theirs: dict[str
         comments = merge_comments(base.get(COMMENTS_FILE), ours.get(COMMENTS_FILE), theirs.get(COMMENTS_FILE))
         if parse_comments(comments):  # (none left: no file)
             merged[COMMENTS_FILE] = comments
-    for path in sorted((set(base) | set(ours) | set(theirs)) - {BINDER, CONFLICTS_FILE, COMMENTS_FILE}):
+    if any(ANCHORS_FILE in files for files in (base, ours, theirs)):
+        merged[ANCHORS_FILE] = merge_anchors(base.get(ANCHORS_FILE), ours.get(ANCHORS_FILE), theirs.get(ANCHORS_FILE))
+    # Comment events (comments/events/) are written once and never changed, so the loop below
+    # keeps everyone's: each side's new files are simply added.
+    for path in sorted((set(base) | set(ours) | set(theirs)) - {BINDER, CONFLICTS_FILE, COMMENTS_FILE, ANCHORS_FILE}):
         b, o, t = base.get(path), ours.get(path), theirs.get(path)
         if o == t or t == b:
             result = o

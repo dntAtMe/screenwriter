@@ -6,6 +6,23 @@ All notable changes to Screenwriter are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-07
+
+### Added
+- **Comment history**: every comment, reply, edit, resolve, reopen and delete is recorded — who, when and what
+  was said — and never lost, even when a comment or reply is deleted or the project is restored to an earlier
+  version. **History…** shows these events alongside the save points; a comment's **History** button shows just
+  that thread, step by step, with the thread as it was at each moment.
+- **Edit comments and replies**: your own comment or reply has an *edit* link (replies also *delete*); the
+  earlier words stay in its history, and edited ones are marked *(edited)*.
+- History can be filtered by person (**By:**) and can hide comments.
+
+### Changed
+- **Finer history**: a save point is also recorded after 30 seconds without typing and when you switch away from
+  a document you've changed, not only every few minutes.
+- Comments are kept as a log of events in the project's `comments/` folder instead of `comments.json`; older
+  projects are converted when opened. Two people's comments now merge by keeping everyone's events.
+
 ## [1.0.1] - 2026-10-01
 
 ### Added
@@ -197,7 +214,8 @@ The first release.
 - Packages for macOS (`.dmg`), Windows (installer and portable `.zip`) and Linux (`.AppImage`, `.tar.gz`).
 - Released under the MIT License.
 
-[Unreleased]: https://github.com/dntAtMe/screenwriter/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/dntAtMe/screenwriter/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/dntAtMe/screenwriter/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/dntAtMe/screenwriter/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/dntAtMe/screenwriter/compare/v0.7.0...v1.0.0
 [0.7.0]: https://github.com/dntAtMe/screenwriter/compare/v0.6.0...v0.7.0

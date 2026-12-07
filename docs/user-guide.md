@@ -244,11 +244,15 @@ project's **Idea Inbox** note (created if the project doesn't have one yet).
 Screenwriter keeps the history of the **whole project** for you — every chapter, script, board and Bible
 entry, and the binder itself. There's nothing to set up and nothing to learn about version control.
 
-- **Automatic save points** are made when you open a project, every few minutes while it changes, and when
-  you close it.
+- **Automatic save points** are made when you open a project, when you pause writing for half a minute, when
+  you switch away from a document you've changed, every few minutes while you keep writing, and when you
+  close it.
 - **Save Version…** (`Ctrl+Alt+S`) records a named one — “Before Act 2 rewrite”, “Sent to producer”.
 - **History…** (`Ctrl+Alt+H`) shows them all, newest first (named versions in bold). Show the whole project or
-  only the document you're in, and hide automatic save points if you only want the named ones.
+  only the document you're in, and hide automatic save points if you only want the named ones. **By:** shows
+  one person's changes only.
+- Every comment event is in the same list (in blue): comments, replies, edits, resolves, reopens and deletes,
+  with who did it and when. Untick **Comments** to hide them.
 
 Pick a save point to see which documents it changed, then one of those documents:
 
@@ -257,6 +261,9 @@ Pick a save point to see which documents it changed, then one of those documents
 | **What changed here** | what that save point changed, word by word (removed in red, added in green) |
 | **Changes since, up to now** | everything that's changed in that document since then |
 | **This version** | the document as it was |
+
+Pick a comment event to see what it changed in its thread, how the thread has changed since, and the whole
+thread as it was at that moment — replies that were later edited or deleted included.
 
 **Restore This Document** puts one document back — including one you've since deleted, which returns to its
 old folder. **Restore Whole Project…** puts everything back the way it was. Either way the current state is
@@ -308,6 +315,11 @@ your name and the time.
 
 - Anyone can **reply** (type in the box under a comment and press `Enter`), **Resolve** it when it's dealt with
   (it's hidden, with its highlight, until you tick **Resolved**), or **Delete** it.
+- Your own comment and replies have an *edit* link, and your replies a *delete* link. Edited ones are marked
+  *(edited)*.
+- **History** on a comment shows everything that happened in its thread, step by step. Nothing said is ever
+  lost: edited words, deleted replies and deleted comments all stay in History, and restoring an older version
+  of the project leaves the comments' history as it is.
 - Click a comment to jump to its text. **This document** / **All documents** chooses which are listed.
 - Comments don't add anything to the document itself — nothing to tidy up, nothing in exports. They follow their
   words as the text is edited; if the words are deleted, the comment stays, marked *text no longer found*.
@@ -503,6 +515,8 @@ My Story/
   docs/<id>.md          prose, notes and Story Bible entries (Markdown)
   docs/<id>.fountain    screenplays (Fountain)
   docs/<id>.board.json  boards
+  comments/events/      comments: one small file per comment, reply, edit, resolve or delete
+  comments/anchors.json where each comment's words were last seen
   .history/             the project's history (save points)
 ```
 

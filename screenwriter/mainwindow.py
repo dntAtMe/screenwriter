@@ -75,6 +75,7 @@ from .project import BIBLE_KINDS, BOARD, CHARACTER, DOCUMENT_KINDS, LOCATION, FO
 
 APP_NAME = "Screenwriter"
 MAX_RECENT = 10
+IDLE_SAVE_POINT = 30  # seconds of not writing before a save point records what was written
 UNSAVED_DOT = "  •"  # after a tab's title while its changes wait to be saved
 
 
@@ -343,6 +344,9 @@ class MainWindow(QMainWindow):
         self.comments_panel.replyRequested.connect(self.reply_to_comment)
         self.comments_panel.resolveRequested.connect(self.resolve_comment)
         self.comments_panel.deleteRequested.connect(self.delete_comment)
+        self.comments_panel.editRequested.connect(lambda c, r: self.edit_comment(c, r))
+        self.comments_panel.deleteReplyRequested.connect(self.delete_reply)
+        self.comments_panel.historyRequested.connect(lambda c: self.show_history(comment_id=c))
         self.side.addTab(self.comments_panel, "Comments", "comment")
         self.side.refresh_icons()
         self.side.currentChanged.connect(lambda _: self.side.refresh_icons())
@@ -401,6 +405,9 @@ class MainWindow(QMainWindow):
         self.history: ProjectHistory | None = None
         self.history_timer = QTimer(self, interval=5 * 60 * 1000)
         self.history_timer.timeout.connect(self._periodic_save_point)
+        self.idle_timer = QTimer(self, singleShot=True, interval=IDLE_SAVE_POINT * 1000)
+        self.idle_timer.timeout.connect(self.save_point)
+        self._synced_head = None  # the save point the last periodic check saw
 
         # Cloud sync: the package file this project syncs with (per computer, in settings).
         self.sync_target = None  # FolderTarget | DriveTarget
@@ -839,6 +846,7 @@ class MainWindow(QMainWindow):
         self.history.person = self.person_name()
         self.session = people.new_session()
         self.history.save_point()  # whatever changed outside the app since last time
+        self._synced_head = self.history.head()
         self.history_timer.start()
         key = self.settings.value(f"sync/{project.id}")
         self.sync_target = self._make_target(key) if key else None
@@ -866,6 +874,7 @@ class MainWindow(QMainWindow):
             return
         self.save_point()
         self.history_timer.stop()
+        self.idle_timer.stop()
         self.sync_timer.stop()
         if self.sync_target:
             self.live.leave()
@@ -1013,6 +1022,7 @@ class MainWindow(QMainWindow):
         editor.node_id = node_id
         editor.set_text(self.project.read_text(node))
         editor.textChanged.connect(self.save_timer.start)
+        editor.textChanged.connect(self.idle_timer.start)
         editor.textChanged.connect(self._editing)
         editor.textChanged.connect(lambda e=editor: self._mark_unsaved(e))
         editor.textChanged.connect(self._typed)
@@ -1106,11 +1116,20 @@ class MainWindow(QMainWindow):
     def _readable(path: str, text: str) -> str:
         return board.search_text(text) if path.endswith(".board.json") else text
 
-    def show_history(self, path: str | None = None) -> None:
+    def show_history(self, path: str | None = None, comment_id: str | None = None) -> None:
         if self.project is None:
             return
         self.save_point()
-        node = self.project.find(self._node_id_for(path)) if path else self._current_node()
+        comment = self._comment(comment_id) if comment_id else None
+        if comment is not None:
+            node = self.project.find(comment.doc)
+        else:
+            node = self.project.find(self._node_id_for(path)) if path else self._current_node()
+
+        def doc_title(node_id: str) -> str:
+            found = self.project.find(node_id) if self.project else None
+            return found.title if found else "(deleted document)"
+
         HistoryDialog(
             self.history,
             current_text=self._current_text_for,
@@ -1120,6 +1139,9 @@ class MainWindow(QMainWindow):
             save_version=lambda name: self.save_version(name),
             focus_path=self._history_path(node) if node else None,
             focus_title=node.title if node else "",
+            comment_events=lambda: notes.read_events(self.project.path),
+            doc_title=doc_title,
+            focus_comment=comment_id if comment is not None else None,
             parent=self,
         ).exec()
 
@@ -1174,8 +1196,13 @@ class MainWindow(QMainWindow):
     # --- sync & sharing ----------------------------------------------------------------
 
     def _periodic_save_point(self) -> None:
-        if self.save_point() is not None and self.sync_target:
+        """While writing on and on: a save point; and sync if anything was recorded since last time
+        (pauses and leaving a document record their own save points in between)."""
+        self.save_point()
+        head = self.history.head() if self.history else None
+        if head != self._synced_head and self.sync_target:
             self.sync_now(quiet=True)
+        self._synced_head = self.history.head() if self.history else None
 
     def _drive_client(self):
         return DriveClient(self.google_account) if self.google_account else None
@@ -1284,7 +1311,7 @@ class MainWindow(QMainWindow):
         """Show what sync changed on disk: the binder, and any open documents."""
         if "dictionary.txt" in changed:
             self._refresh_known_words()
-        if notes.COMMENTS_FILE in changed:
+        if self._comments_changed(changed):
             self._load_comments(arrived=True)
         if "project.json" in changed:
             self.project = Project.open(self.project.path)
@@ -1329,7 +1356,7 @@ class MainWindow(QMainWindow):
         return editor if isinstance(editor, (ProseEditor, ScreenplayEditor)) else None
 
     def _load_comments(self, arrived: bool = False) -> None:
-        """Read comments.json (again), and show where they are in the open documents."""
+        """Read the comments (again), and show where they are in the open documents."""
         if self.project is None:
             return
         before = {c.id: len(c.replies) for c in self.comments}
@@ -1348,9 +1375,16 @@ class MainWindow(QMainWindow):
                 self.side.setTabText(index, "Comments •")
         self._show_comments()
 
-    def _save_comments(self) -> None:
-        notes.save(self.project.path, self.comments)
+    @staticmethod
+    def _comments_changed(paths) -> bool:
+        return any(p == notes.COMMENTS_FILE or p.startswith(notes.COMMENTS_DIR + "/") for p in paths)
+
+    def _log_comment(self, type: str, comment_id: str, **data) -> None:
+        """Record what happened to a comment (in memory it has happened already); show and share it."""
+        notes.record(self.project.path, type, comment_id, self.person_name(), **data)
         self._show_comments()
+        if self.sync_target:
+            self.quick_sync_timer.start()
 
     def _anchor_comments(self, node_id: str, active: str | None = None) -> None:
         editor = self._comment_editor(node_id)
@@ -1378,12 +1412,13 @@ class MainWindow(QMainWindow):
                 if (c := by_id.get(comment_id)) is not None and c.anchor(text, start, end):
                     moved = True
         if moved:
-            notes.save(self.project.path, self.comments)
+            notes.save_anchors(self.project.path, self.comments)
 
     def _show_comments(self) -> None:
         if self.project is None:
             return
         panel = self.comments_panel
+        panel.me = self.person_name()
         editor = self.tabs.currentWidget()
         node_id = getattr(editor, "node_id", None)
         shown = []
@@ -1418,7 +1453,7 @@ class MainWindow(QMainWindow):
             return
         comment = notes.Comment.new(node_id, text, start, end, self.person_name(), body.strip())
         self.comments.append(comment)
-        notes.save(self.project.path, self.comments)
+        notes.record_new(self.project.path, comment)
         self._anchor_comments(node_id, active=comment.id)
         self.side.show()
         self.side.setCurrentWidget(self.comments_panel)
@@ -1443,32 +1478,57 @@ class MainWindow(QMainWindow):
 
     def reply_to_comment(self, comment_id: str, text: str) -> None:
         if (c := self._comment(comment_id)) is not None:
-            c.replies.append(notes.Reply(notes.uuid.uuid4().hex[:12], self.person_name(), text, notes.now()))
-            self._save_comments()
+            reply = notes.Reply(notes.new_id(), self.person_name(), text, notes.now())
+            c.replies.append(reply)
+            self._log_comment(notes.REPLIED, comment_id, reply=reply.id, text=text)
             self.comments_panel.focus_reply(comment_id)
-            if self.sync_target:
-                self.quick_sync_timer.start()
+
+    def edit_comment(self, comment_id: str, reply_id: str = "", text: str | None = None) -> None:
+        """Change what a comment (or one of its replies) says; the earlier words stay in its history."""
+        c = self._comment(comment_id)
+        target = c.reply(reply_id) if c is not None and reply_id else c
+        if target is None:
+            return
+        if text is None:
+            text, ok = QInputDialog.getMultiLineText(self, "Edit Reply" if reply_id else "Edit Comment", "", target.text)
+            if not ok:
+                return
+        text = text.strip()
+        if not text or text == target.text:
+            return
+        target.text, target.edited = text, notes.now()
+        if reply_id:
+            self._log_comment(notes.REPLY_EDITED, comment_id, reply=reply_id, text=text)
+        else:
+            self._log_comment(notes.EDITED, comment_id, text=text)
+
+    def delete_reply(self, comment_id: str, reply_id: str, ask: bool = True) -> None:
+        c = self._comment(comment_id)
+        if c is None or c.reply(reply_id) is None:
+            return
+        if ask and QMessageBox.question(self, "Delete Reply", "Delete this reply, for everyone?\n\n"
+                                        "It stays in the project's history.") != QMessageBox.StandardButton.Yes:
+            return
+        c.replies = [r for r in c.replies if r.id != reply_id]
+        self._log_comment(notes.REPLY_DELETED, comment_id, reply=reply_id)
 
     def resolve_comment(self, comment_id: str, resolved: bool) -> None:
-        if (c := self._comment(comment_id)) is not None:
+        if (c := self._comment(comment_id)) is not None and c.resolved != resolved:
             c.resolved, c.resolved_by = resolved, self.person_name() if resolved else ""
-            self._save_comments()
+            self._log_comment(notes.RESOLVED if resolved else notes.REOPENED, comment_id)
             self._anchor_comments(c.doc)
-            if self.sync_target:
-                self.quick_sync_timer.start()
 
     def delete_comment(self, comment_id: str) -> None:
         c = self._comment(comment_id)
         if c is None:
             return
-        if QMessageBox.question(self, "Delete Comment", "Delete this comment and its replies, for everyone?") \
+        if QMessageBox.question(self, "Delete Comment", "Delete this comment and its replies, for everyone?\n\n"
+                                "The whole thread stays in the project's history.") \
                 != QMessageBox.StandardButton.Yes:
             return
         self.comments.remove(c)
-        self._save_comments()
+        self._log_comment(notes.DELETED, comment_id)
         self._anchor_comments(c.doc)
-        if self.sync_target:
-            self.quick_sync_timer.start()
 
     # --- spelling -------------------------------------------------------------------------
 
@@ -1669,7 +1729,7 @@ class MainWindow(QMainWindow):
         names = and_list(who)
         if titles:
             self.statusBar().showMessage(f"{names} changed {what}", 8000)
-        elif notes.COMMENTS_FILE not in result.changed:  # (a new comment has said so already)
+        elif not self._comments_changed(result.changed):  # (a new comment has said so already)
             self.statusBar().showMessage(f"Brought in changes from {names}", 8000)
         self._refresh_updates()
 
@@ -1944,6 +2004,9 @@ class MainWindow(QMainWindow):
         return [self.tabs.widget(i).node_id for i in range(self.tabs.count())]
 
     def _on_tab_changed(self, index: int) -> None:
+        if self.idle_timer.isActive():  # written in the document being left: a save point for it
+            self.idle_timer.stop()
+            self.save_point()
         self.save_all()
         self._update_element_actions()
         editor = self.tabs.widget(index)
@@ -2695,7 +2758,8 @@ class MainWindow(QMainWindow):
         self.tabs.detach()
         # While Qt tears the window down it still emits signals (tab changes,
         # selection changes); don't let them reach half-destroyed Python objects.
-        for timer in (self.save_timer, self.outline_timer, self.bible_timer, self.history_timer, self.sync_timer,
+        for timer in (self.save_timer, self.outline_timer, self.bible_timer, self.history_timer, self.idle_timer,
+                      self.sync_timer,
                       self.presence_timer, self.announce_timer, self.quick_sync_timer, self.live.timer):
             timer.stop()
         for widget in (self.tabs, self.binder, self.outline, self.search, self.cast, self.side):

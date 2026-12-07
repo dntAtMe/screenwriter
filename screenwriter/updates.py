@@ -64,7 +64,7 @@ def recent_updates(history: ProjectHistory, me: str, machine: str, limit: int = 
         parent_titles = history.titles_at(point.parents[0]) if point.parents else {}
         docs = []
         for change in history.changes(point.id):
-            if change.path in PROJECT_FILES:
+            if change.path in PROJECT_FILES or change.path.startswith("comments/"):
                 continue
             title = (titles.get(change.path) or parent_titles.get(change.path) or (change.path, ""))[0]
             before = history.file_at(point.parents[0], change.path) if point.parents else None
