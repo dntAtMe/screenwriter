@@ -1,4 +1,4 @@
 """Screenwriter — a writing app for screenplays, books, notes and ideas."""
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 REPOSITORY = "https://github.com/dntAtMe/screenwriter"
