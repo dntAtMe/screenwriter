@@ -1,0 +1,26 @@
+name: itch.io
+
+# Upload an existing GitHub Release's downloads to itch.io (new releases are uploaded by the
+# Release workflow). Needs the BUTLER_API_KEY secret and the ITCH_GAME variable, e.g.
+# yourname/screenwriter — see packaging/itch/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to upload, e.g. v1.1.0"
+        required: true
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download "${{ inputs.tag }}" --dir out
+      - name: Upload to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_GAME: ${{ vars.ITCH_GAME }}
+          TAG: ${{ inputs.tag }}
+        run: packaging/itch/push.sh out "${TAG#v}"

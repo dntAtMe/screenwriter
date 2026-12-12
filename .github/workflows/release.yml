@@ -135,3 +135,11 @@ jobs:
           MD
           prerelease=""; [[ "$VERSION" == *-* ]] && prerelease="--prerelease"
           gh release create "$GITHUB_REF_NAME" out/* --title "Screenwriter $VERSION" --notes-file build-notes.md $prerelease
+      - name: Upload to itch.io
+        # Only once set up (packaging/itch/README.md): the BUTLER_API_KEY secret and ITCH_GAME variable.
+        if: vars.ITCH_GAME != '' && !contains(needs.version.outputs.version, '-')
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_GAME: ${{ vars.ITCH_GAME }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: packaging/itch/push.sh out "$VERSION"
