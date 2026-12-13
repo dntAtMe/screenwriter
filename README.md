@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://dntatme.github.io/screenwriter/"><b>Website</b></a> ·
   <a href="https://github.com/dntAtMe/screenwriter/releases/latest"><b>Download</b></a> ·
+  <a href="https://dntatme.itch.io/screenwriter"><b>itch.io</b></a> ·
   <a href="docs/user-guide.md">User guide</a> ·
   <a href="docs/installing.md">Installing</a> ·
   <a href="CHANGELOG.md">What's new</a>
@@ -36,7 +37,8 @@
 
 ## Install
 
-Download the file for your system from the [latest release](https://github.com/dntAtMe/screenwriter/releases/latest):
+Download the file for your system from the [latest release](https://github.com/dntAtMe/screenwriter/releases/latest)
+(also on [itch.io](https://dntatme.itch.io/screenwriter), where you can leave an optional tip):
 
 | System | File | |
 |---|---|---|

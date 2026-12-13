@@ -116,6 +116,10 @@ The builds are attached to the run as artifacts.
 If a release build fails, fix it on `main`, then move the tag: `git tag -fa vx.y.z … && git push -f origin vx.y.z`
 (only before anyone has downloaded it — otherwise make a new patch release).
 
+The Release workflow also uploads the downloads to [itch.io](https://dntatme.itch.io/screenwriter) with butler
+(`packaging/itch/push.sh`, using the `BUTLER_API_KEY` secret and `ITCH_GAME` variable). To upload an existing
+release again: **Actions → itch.io → Run workflow** with its tag. See [`packaging/itch/`](../packaging/itch/README.md).
+
 ## Website
 
 The project site at <https://dntatme.github.io/screenwriter/> is built from `site/` (landing page, styles,

@@ -1,6 +1,6 @@
 # itch.io
 
-Screenwriter is also published on itch.io. This folder holds the page material and the upload script.
+Screenwriter is also published on itch.io: <https://dntatme.itch.io/screenwriter>. This folder holds the page material and the upload script.
 
 - `cover.png` — the page's cover image (630 × 500). Screenshots: `docs/images/*.png`.
 - `description.md` — the page text.
@@ -20,7 +20,7 @@ Screenwriter is also published on itch.io. This folder holds the page material a
 4. Tell the workflows which itch.io project to upload to (your itch.io username / the project's URL name):
 
    ```bash
-   gh variable set ITCH_GAME --repo dntAtMe/screenwriter --body "yourname/screenwriter"
+   gh variable set ITCH_GAME --repo dntAtMe/screenwriter --body "dntatme/screenwriter"
    ```
 
 From then on, every release (`git tag vX.Y.Z`) is uploaded to itch.io as well as GitHub. To upload an

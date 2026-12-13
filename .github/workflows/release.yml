@@ -132,6 +132,7 @@ jobs:
           **Downloads:** macOS `.dmg`, Windows `-setup.exe` (or the portable `.zip`), Linux `.AppImage` (or `.tar.gz`).
           First launch on macOS/Windows shows a security warning because the app isn't signed yet —
           see [Installing](https://github.com/dntAtMe/screenwriter/blob/main/docs/installing.md).
+          Also on [itch.io](https://dntatme.itch.io/screenwriter).
           MD
           prerelease=""; [[ "$VERSION" == *-* ]] && prerelease="--prerelease"
           gh release create "$GITHUB_REF_NAME" out/* --title "Screenwriter $VERSION" --notes-file build-notes.md $prerelease

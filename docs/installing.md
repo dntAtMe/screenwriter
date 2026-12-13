@@ -1,6 +1,7 @@
 # Installing Screenwriter
 
-Download the file for your system from the [latest release](https://github.com/dntAtMe/screenwriter/releases/latest).
+Download the file for your system from the [latest release](https://github.com/dntAtMe/screenwriter/releases/latest),
+or from [Screenwriter on itch.io](https://dntatme.itch.io/screenwriter) — the same files, with an optional tip.
 Each release also lists `SHA256SUMS.txt` if you want to verify a download.
 
 Screenwriter isn't code-signed yet (signing certificates cost money for a hobby project), so macOS and
